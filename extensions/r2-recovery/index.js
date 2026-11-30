@@ -1,6 +1,4 @@
 import { authenticate, AUTH_SCOPE } from '../../functions/utils/auth/authCore.js';
-import { getDatabase } from '../../functions/utils/databaseAdapter.js';
-import { getUploadConfig } from '../../functions/api/manage/sysConfig/upload.js';
 import { fetchSecurityConfig } from '../../functions/utils/sysConfig.js';
 
 const BASE_PATH = '/__r2-recovery';
@@ -150,16 +148,9 @@ function buildMetadata(object, channelName) {
   };
 }
 
-async function resolveChannelName(env) {
-  try {
-    const db = getDatabase(env);
-    const config = await getUploadConfig(db, env);
-    const channel = (config.cfr2?.channels || []).find(item => item.enabled !== false);
-    return channel?.name || 'R2_env';
-  } catch (error) {
-    console.warn('Unable to read R2 channel configuration; using R2_env:', error);
-    return 'R2_env';
-  }
+async function resolveChannelName() {
+  // R2 对象本身不保存上传时选择的渠道名称；使用明确标记的恢复名称，避免伪装成原始渠道。
+  return 'R2_env (recovered)';
 }
 
 async function restoreKeys(env, keys) {
@@ -171,7 +162,7 @@ async function restoreKeys(env, keys) {
   }
 
   const uniqueKeys = [...new Set(keys)].filter(isRecoverableKey);
-  const channelName = await resolveChannelName(env);
+  const channelName = await resolveChannelName();
   const statements = [];
   let missingInR2 = 0;
 
