@@ -67,7 +67,7 @@ R2 对象通常只能提供 Key、大小、上传时间和 HTTP 元数据，不�
 - `FileSize` / `FileSizeBytes`：使用 R2 对象大小计算。
 - `TimeStamp`：使用 R2 对象上传时间（毫秒）。
 - `Channel`：`CloudflareR2`。
-- `ChannelName`：优先读取原版当前启用的 R2 渠道名称，无法读取时使用 `R2_env`。
+- `ChannelName`：使用 `R2_env (recovered)` 标记；R2 对象不保存原始渠道名称，无法可靠还原上传时选择的渠道。
 - `Label` / `ListType`：使用 `None` 默认值。
 - `Tags`：空数组。
 - `Recovery.MetadataIncomplete`：标记该记录由恢复工具生成，历史元数据不完整。
