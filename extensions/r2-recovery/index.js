@@ -1,7 +1,8 @@
 import { authenticate, AUTH_SCOPE } from '../../functions/utils/auth/authCore.js';
 import { fetchSecurityConfig } from '../../functions/utils/sysConfig.js';
+import { createDatabaseAdapter } from '../../functions/utils/databaseAdapter.js';
 
-const BASE_PATH = '/__r2-recovery';
+const BASE_PATH = '/r2re';
 const PAGE_SIZE_MAX = 500;
 const RESTORE_BATCH_MAX = 100;
 const INSERT_BATCH_SIZE = 50;
@@ -25,12 +26,35 @@ function isRecoverableKey(key) {
     && !key.includes('\0');
 }
 
-async function authorize(request, env) {
-  if (!env.img_d1 || typeof env.img_d1.prepare !== 'function') {
-    return { ok: false, response: json({ success: false, error: '未绑定 D1：请将原版数据库绑定为 img_d1。' }, 503) };
+function resolveDatabase(env) {
+  const hasD1 = Boolean(env.img_d1 && typeof env.img_d1.prepare === 'function');
+  const hasKV = Boolean(env.img_url && typeof env.img_url.get === 'function' && typeof env.img_url.put === 'function');
+
+  if (hasD1 && hasKV) {
+    return { ok: false, error: '同时检测到 img_d1 和 img_url。请只保留原版当前使用的一个数据库绑定，避免恢复到错误的数据库。' };
   }
-  if (!env.img_r2 || typeof env.img_r2.list !== 'function') {
-    return { ok: false, response: json({ success: false, error: '未绑定 R2：请将原版存储桶绑定为 img_r2。' }, 503) };
+  if (!hasD1 && !hasKV) {
+    return { ok: false, error: '未检测到数据库绑定：请绑定原版 D1（img_d1）或 KV（img_url）。' };
+  }
+
+  try {
+    const adapter = createDatabaseAdapter(env);
+    if (!adapter || typeof adapter.getFile !== 'function' || typeof adapter.putFile !== 'function') {
+      return { ok: false, error: '无法创建原版数据库适配器，请检查数据库绑定。' };
+    }
+    return { ok: true, type: hasD1 ? 'D1' : 'KV', adapter };
+  } catch (error) {
+    return { ok: false, error: error.message || '数据库初始化失败。' };
+  }
+}
+
+async function authorize(request, env) {
+  const database = resolveDatabase(env);
+  if (!database.ok) {
+    return { ok: false, response: json({ success: false, error: database.error }, 503) };
+  }
+  if (!env.img_r2 || typeof env.img_r2.list !== 'function' || typeof env.img_r2.head !== 'function') {
+    return { ok: false, response: json({ success: false, error: '未绑定可用的 R2：请将原版存储桶绑定为 img_r2。' }, 503) };
   }
 
   // 扩展拒绝在未启用管理员账号/密码的实例上开放恢复能力。
@@ -57,24 +81,39 @@ async function authorize(request, env) {
     return { ok: false, response: json({ success: false, error: '未通过管理员身份验证，请先登录原版后台。' }, 401) };
   }
 
-  return { ok: true };
+  return { ok: true, database };
 }
 
-async function findExistingIds(env, ids) {
+async function findExistingIds(env, database, ids) {
   const existing = new Set();
-  for (let offset = 0; offset < ids.length; offset += 100) {
-    const group = ids.slice(offset, offset + 100);
-    if (!group.length) continue;
-    const placeholders = group.map(() => '?').join(',');
-    const result = await env.img_d1.prepare(
-      `SELECT id FROM files WHERE id IN (${placeholders})`
-    ).bind(...group).all();
-    for (const row of result.results || []) existing.add(row.id);
+  if (database.type === 'D1') {
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const group = ids.slice(offset, offset + 100);
+      if (!group.length) continue;
+      const placeholders = group.map(() => '?').join(',');
+      const result = await env.img_d1.prepare(
+        `SELECT id FROM files WHERE id IN (${placeholders})`
+      ).bind(...group).all();
+      for (const row of result.results || []) existing.add(row.id);
+    }
+    return existing;
+  }
+
+  // KV 没有批量读取接口，分组并发读取，避免一次性发起过多请求。
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const group = ids.slice(offset, offset + 50);
+    const results = await Promise.all(group.map(async key => ({
+      key,
+      record: await database.adapter.getFile(key),
+    })));
+    for (const item of results) {
+      if (item.record) existing.add(item.key);
+    }
   }
   return existing;
 }
 
-async function scanPage(env, url) {
+async function scanPage(env, url, database) {
   const requestedLimit = Number(url.searchParams.get('limit')) || 200;
   const limit = Math.max(1, Math.min(PAGE_SIZE_MAX, Math.floor(requestedLimit)));
   const cursor = url.searchParams.get('cursor') || undefined;
@@ -88,10 +127,11 @@ async function scanPage(env, url) {
   });
 
   const objects = (listed.objects || []).filter(object => isRecoverableKey(object.key));
-  const existing = await findExistingIds(env, objects.map(object => object.key));
+  const existing = await findExistingIds(env, database, objects.map(object => object.key));
 
   return {
     success: true,
+    databaseType: database.type,
     scanned: objects.length,
     objects: objects.map(object => ({
       key: object.key,
@@ -153,7 +193,7 @@ async function resolveChannelName() {
   return 'R2_env (recovered)';
 }
 
-async function restoreKeys(env, keys) {
+async function restoreKeys(env, database, keys) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return { success: false, error: '请提供需要恢复的 R2 文件 Key。' };
   }
@@ -163,7 +203,9 @@ async function restoreKeys(env, keys) {
 
   const uniqueKeys = [...new Set(keys)].filter(isRecoverableKey);
   const channelName = await resolveChannelName();
-  const statements = [];
+  const d1Statements = [];
+  let inserted = 0;
+  let alreadyPresent = 0;
   let missingInR2 = 0;
 
   for (const key of uniqueKeys) {
@@ -174,48 +216,65 @@ async function restoreKeys(env, keys) {
       continue;
     }
 
+    // 再检查一次目标数据库，避免扫描后记录已由正常上传流程补齐。
+    const existing = await database.adapter.getFile(key);
+    if (existing) {
+      alreadyPresent++;
+      continue;
+    }
+
     const metadata = buildMetadata(object, channelName);
-    statements.push(env.img_d1.prepare(
-      `INSERT OR IGNORE INTO files (
-        id, value, metadata, file_name, file_type, file_size,
-        upload_ip, upload_address, list_type, timestamp, label,
-        directory, channel, channel_name, tg_file_id, tg_chat_id,
-        tg_bot_token, is_chunked
-      ) VALUES (?, '', ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)`
-    ).bind(
-      key,
-      JSON.stringify(metadata),
-      metadata.FileName,
-      metadata.FileType,
-      metadata.FileSize,
-      metadata.ListType,
-      metadata.TimeStamp,
-      metadata.Label,
-      metadata.Directory,
-      metadata.Channel,
-      metadata.ChannelName,
-    ));
+    if (database.type === 'D1') {
+      // D1 使用 INSERT OR IGNORE，保证并发情况下也不会覆盖已有记录。
+      d1Statements.push(env.img_d1.prepare(
+        `INSERT OR IGNORE INTO files (
+          id, value, metadata, file_name, file_type, file_size,
+          upload_ip, upload_address, list_type, timestamp, label,
+          directory, channel, channel_name, tg_file_id, tg_chat_id,
+          tg_bot_token, is_chunked
+        ) VALUES (?, '', ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)`
+      ).bind(
+        key,
+        JSON.stringify(metadata),
+        metadata.FileName,
+        metadata.FileType,
+        metadata.FileSize,
+        metadata.ListType,
+        metadata.TimeStamp,
+        metadata.Label,
+        metadata.Directory,
+        metadata.Channel,
+        metadata.ChannelName,
+      ));
+    } else {
+      // KV 通过原版适配器写入，保留原版 value + metadata 的记录格式及有效期处理。
+      await database.adapter.putFile(key, '', { metadata });
+      inserted++;
+    }
   }
 
-  let inserted = 0;
-  let alreadyPresent = 0;
-  for (let offset = 0; offset < statements.length; offset += INSERT_BATCH_SIZE) {
-    const batch = statements.slice(offset, offset + INSERT_BATCH_SIZE);
-    const results = await env.img_d1.batch(batch);
-    for (const result of results || []) {
-      const changes = Number(result?.meta?.changes) || 0;
-      if (changes > 0) inserted += changes;
-      else alreadyPresent++;
+  if (database.type === 'D1') {
+    for (let offset = 0; offset < d1Statements.length; offset += INSERT_BATCH_SIZE) {
+      const batch = d1Statements.slice(offset, offset + INSERT_BATCH_SIZE);
+      const results = await env.img_d1.batch(batch);
+      for (const result of results || []) {
+        const changes = Number(result?.meta?.changes) || 0;
+        if (changes > 0) inserted += changes;
+        else alreadyPresent++;
+      }
     }
   }
 
   return {
     success: true,
+    databaseType: database.type,
     requested: uniqueKeys.length,
     inserted,
     alreadyPresent,
     missingInR2,
-    note: '只新增 D1 文件记录；不会修改或删除 R2 对象，也不会覆盖已有 D1 记录。',
+    note: database.type === 'D1'
+      ? '只新增 数据库文件记录；不会修改或删除 R2 对象，也不会覆盖已有 D1 记录。'
+      : '通过原版 KV 适配器新增文件记录；不会修改或删除 R2 对象。KV 不提供原子性的仅当不存在时写入，恢复期间请避免同时上传同 Key 文件。',
   };
 }
 
@@ -243,9 +302,9 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 </head>
 <body>
 <h1>R2 文件记录恢复</h1>
-<p class="muted">扫描 R2 对象并补齐 D1 文件记录。不会下载、修改或删除 R2 文件。</p>
+<p class="muted">自动识别原版 D1 或 KV 数据库，扫描 R2 并补齐缺失的文件记录。不会下载、修改或删除 R2 文件。</p>
 <div class="panel warning">
-<strong>注意：</strong>恢复前请先备份 D1。R2 无法还原原数据库中的原始文件名、IP、地理位置、标签、审核结果、图片尺寸和有效期等历史信息；恢复记录会标记为 metadata 不完整。原记录如果设置过有效期，恢复后无法自动还原到期时间，请先确认这批 R2 对象是否包含已过期文件。
+<strong>注意：</strong>恢复前请先备份当前数据库（D1 或 KV）。R2 无法还原原数据库中的原始文件名、IP、地理位置、标签、审核结果、图片尺寸和有效期等历史信息；恢复记录会标记为 metadata 不完整。原记录如果设置过有效期，恢复后无法自动还原到期时间，请先确认这批 R2 对象是否包含已过期文件。
 </div>
 <div class="toolbar">
 <label>Key 前缀（可留空）<input id="prefix" placeholder="例如：2026/"></label>
@@ -255,18 +314,18 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 <div class="panel">
 <div class="stats">
 <div class="stat"><strong id="scanned">0</strong><span>已扫描对象</span></div>
-<div class="stat"><strong id="missing">0</strong><span>D1 缺失记录</span></div>
-<div class="stat"><strong id="present">0</strong><span>D1 已有记录</span></div>
+<div class="stat"><strong id="missing">0</strong><span>数据库缺失记录</span></div>
+<div class="stat"><strong id="present">0</strong><span>数据库已有记录</span></div>
 </div>
 <div id="status" class="status muted">等待扫描。</div>
 </div>
 <div class="panel">
-<table><thead><tr><th>R2 对象 Key</th><th>大小</th><th>上传时间</th><th>D1 状态</th></tr></thead>
+<table><thead><tr><th>R2 对象 Key</th><th>大小</th><th>上传时间</th><th>数据库状态</th></tr></thead>
 <tbody id="rows"><tr><td colspan="4" class="muted">尚无扫描结果</td></tr></tbody></table>
 <p class="small">列表仅展示缺失记录中的前 300 条；点击恢复会处理本次扫描发现的全部缺失记录。</p>
 </div>
 <script>
-const BASE = '/__r2-recovery';
+const BASE = '/r2re';
 const state = {missing:[],scanned:0,present:0,busy:false};
 const el = id => document.getElementById(id);
 function setStatus(text){el('status').textContent=text}
@@ -302,7 +361,7 @@ el('scan').addEventListener('click',async()=>{
    cursor=result.cursor||null;render();
    setStatus('已完成 '+page+' 页，扫描 '+state.scanned+' 个对象，发现 '+state.missing.length+' 条缺失记录……');
   }while(cursor);
-  setStatus('扫描完成。共扫描 '+state.scanned+' 个 R2 对象；D1 已有 '+state.present+' 条；待恢复 '+state.missing.length+' 条。');
+  setStatus('扫描完成。共扫描 '+state.scanned+' 个 R2 对象；数据库已有 '+state.present+' 条；待恢复 '+state.missing.length+' 条。');
  }catch(error){setStatus('扫描失败：'+error.message)}
  finally{state.busy=false;el('scan').disabled=false;render()}
 });
@@ -310,7 +369,7 @@ el('restore').addEventListener('click',async()=>{
  if(state.busy||!state.missing.length)return;
  const keys=state.missing.map(item=>item.key);
  if(!keys.length){setStatus('没有选择需要恢复的记录。');return}
- if(!confirm('将为 '+keys.length+' 个 R2 对象补录 D1 文件记录。已有记录不会覆盖，是否继续？'))return;
+ if(!confirm('将为 '+keys.length+' 个 R2 对象补录数据库文件记录。已有记录不会覆盖，是否继续？'))return;
  state.busy=true;render();el('scan').disabled=true;
  let inserted=0,already=0,missing=0;
  try{
@@ -357,11 +416,11 @@ export default {
     if (pathname === BASE_PATH + '/api/restore' && request.method === 'POST') {
       try {
         const body = await request.json();
-        const result = await restoreKeys(env, body?.keys);
+        const result = await restoreKeys(env, auth.database, body?.keys);
         return json(result, result.success ? 200 : 400);
       } catch (error) {
         console.error('R2 recovery restore failed:', error);
-        return json({ success: false, error: error.message || 'D1 恢复失败' }, 500);
+        return json({ success: false, error: error.message || '数据库恢复失败' }, 500);
       }
     }
 
