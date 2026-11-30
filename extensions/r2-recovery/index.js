@@ -107,7 +107,7 @@ async function findExistingIds(env, database, ids) {
       record: await database.adapter.getFile(key),
     })));
     for (const item of results) {
-      if (item.record) existing.add(item.key);
+      if (item.record && item.record.value !== null && item.record.value !== undefined) existing.add(item.key);
     }
   }
   return existing;
@@ -218,7 +218,7 @@ async function restoreKeys(env, database, keys) {
 
     // 再检查一次目标数据库，避免扫描后记录已由正常上传流程补齐。
     const existing = await database.adapter.getFile(key);
-    if (existing) {
+    if (existing && existing.value !== null && existing.value !== undefined) {
       alreadyPresent++;
       continue;
     }
