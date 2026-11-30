@@ -78,6 +78,22 @@ async function authorize(request, env) {
   });
 
   if (!result.authorized) {
+    const pathname = new URL(request.url).pathname;
+    const acceptsHtml = request.headers.get('Accept')?.includes('text/html');
+    if ((pathname === BASE_PATH || pathname === BASE_PATH + '/') && acceptsHtml) {
+      return {
+        ok: false,
+        response: new Response(LOGIN_REQUIRED_PAGE, {
+          status: 401,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+          },
+        }),
+      };
+    }
     return { ok: false, response: json({ success: false, error: '未通过管理员身份验证，请先登录原版后台。' }, 401) };
   }
 
@@ -277,6 +293,35 @@ async function restoreKeys(env, database, keys) {
       : '通过原版 KV 适配器新增文件记录；不会修改或删除 R2 对象。KV 不提供原子性的仅当不存在时写入，恢复期间请避免同时上传同 Key 文件。',
   };
 }
+
+const LOGIN_REQUIRED_PAGE = \`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>需要管理员权限 - R2 文件记录恢复</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{min-height:100vh;margin:0;padding:24px;display:grid;place-items:center;background:#f3f5f9;color:#202633}
+.card{width:min(100%,520px);padding:38px 32px;text-align:center;background:#fff;border:1px solid #e1e6ef;border-radius:18px;box-shadow:0 18px 55px #1c2b461c}
+.icon{width:58px;height:58px;margin:0 auto 20px;display:grid;place-items:center;border-radius:50%;background:#fff0d6;color:#a65b00;font-size:30px;font-weight:700}
+h1{margin:0 0 14px;font-size:23px;line-height:1.4}
+p{margin:0;color:#586273;font-size:16px;line-height:1.8}
+a{display:inline-block;margin-top:24px;padding:12px 20px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:700}
+a:hover{background:#1d4ed8}
+@media(prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}.card{background:#1f2937;border-color:#374151;box-shadow:0 18px 55px #0005}p{color:#c3ccda}.icon{background:#49351c;color:#ffd18a}a{background:#3b82f6}a:hover{background:#2563eb}}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="icon" aria-hidden="true">!</div>
+<h1>需要管理员权限</h1>
+<p>本扩展程序需要管理员权限。<br>请登录后台后，刷新本页。</p>
+<a href="/admin" target="_blank" rel="noopener noreferrer">后台登录入口（点击打开链接）</a>
+</main>
+</body>
+</html>\`;
 
 const PAGE = `<!doctype html>
 <html lang="zh-CN">
