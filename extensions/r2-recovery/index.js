@@ -271,7 +271,7 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 </div>
 <div class="panel">
 <table><thead><tr><th>R2 对象 Key</th><th>大小</th><th>上传时间</th><th>D1 状态</th></tr></thead>
-<tbody id="rows"><tr><td colspan="5" class="muted">尚无扫描结果</td></tr></tbody></table>
+<tbody id="rows"><tr><td colspan="4" class="muted">尚无扫描结果</td></tr></tbody></table>
 <p class="small">列表仅展示缺失记录中的前 300 条；点击恢复会处理本次扫描发现的全部缺失记录。</p>
 </div>
 <script>
