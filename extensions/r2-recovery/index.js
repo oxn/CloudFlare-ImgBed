@@ -273,7 +273,7 @@ async function restoreKeys(env, database, keys) {
     alreadyPresent,
     missingInR2,
     note: database.type === 'D1'
-      ? '只新增 数据库文件记录；不会修改或删除 R2 对象，也不会覆盖已有 D1 记录。'
+      ? '只新增 D1 文件记录；不会修改或删除 R2 对象，也不会覆盖已有记录。'
       : '通过原版 KV 适配器新增文件记录；不会修改或删除 R2 对象。KV 不提供原子性的仅当不存在时写入，恢复期间请避免同时上传同 Key 文件。',
   };
 }
@@ -406,7 +406,7 @@ export default {
 
     if (pathname === BASE_PATH + '/api/scan' && request.method === 'GET') {
       try {
-        return json(await scanPage(env, url));
+        return json(await scanPage(env, url, auth.database));
       } catch (error) {
         console.error('R2 recovery scan failed:', error);
         return json({ success: false, error: error.message || 'R2 扫描失败' }, 500);
