@@ -294,7 +294,7 @@ async function restoreKeys(env, database, keys) {
   };
 }
 
-const LOGIN_REQUIRED_PAGE = \`<!doctype html>
+const LOGIN_REQUIRED_PAGE = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -321,7 +321,7 @@ a:hover{background:#1d4ed8}
 <a href="/admin" target="_blank" rel="noopener noreferrer">后台登录入口（点击打开链接）</a>
 </main>
 </body>
-</html>\`;
+</html>`;
 
 const PAGE = `<!doctype html>
 <html lang="zh-CN">
