@@ -1,6 +1,7 @@
 import { authenticate, AUTH_SCOPE } from '../../functions/utils/auth/authCore.js';
 import { getDatabase } from '../../functions/utils/databaseAdapter.js';
 import { getUploadConfig } from '../../functions/api/manage/sysConfig/upload.js';
+import { fetchSecurityConfig } from '../../functions/utils/sysConfig.js';
 
 const BASE_PATH = '/__r2-recovery';
 const PAGE_SIZE_MAX = 500;
@@ -32,6 +33,18 @@ async function authorize(request, env) {
   }
   if (!env.img_r2 || typeof env.img_r2.list !== 'function') {
     return { ok: false, response: json({ success: false, error: '未绑定 R2：请将原版存储桶绑定为 img_r2。' }, 503) };
+  }
+
+  // 扩展拒绝在未启用管理员账号/密码的实例上开放恢复能力。
+  let securityConfig;
+  try {
+    securityConfig = await fetchSecurityConfig(env, { throwOnError: true });
+  } catch {
+    return { ok: false, response: json({ success: false, error: '无法读取原版安全配置，已拒绝访问。' }, 503) };
+  }
+  const admin = securityConfig?.auth?.admin || {};
+  if (!(admin.adminUsername && admin.adminUsername.trim()) && !(admin.adminPassword && admin.adminPassword.trim())) {
+    return { ok: false, response: json({ success: false, error: '请先在原版后台启用管理员账号/密码认证，再使用恢复扩展。' }, 403) };
   }
 
   // 与原版管理 API 使用同一认证核心及 manage 权限。
@@ -319,8 +332,8 @@ el('restore').addEventListener('click',async()=>{
    inserted+=result.inserted;already+=result.alreadyPresent;missing+=result.missingInR2;
    setStatus('恢复进度 '+Math.min(offset+100,keys.length)+' / '+keys.length+'；新增 '+inserted+' 条……');
   }
+  state.missing=[];state.present+=inserted+already;render();
   setStatus('恢复完成：新增 '+inserted+' 条；执行时发现已存在 '+already+' 条；R2 对象已不存在 '+missing+' 个。请返回原版后台手动执行「重新索引」。');
-  await el('scan').click();
  }catch(error){setStatus('恢复中断：'+error.message+'。可以重新扫描后再次恢复；已写入的记录不会被覆盖。')}
  finally{state.busy=false;el('scan').disabled=false;render()}
 });
