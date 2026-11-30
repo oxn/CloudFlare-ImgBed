@@ -254,7 +254,7 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 <h1>R2 文件记录恢复</h1>
 <p class="muted">扫描 R2 对象并补齐 D1 文件记录。不会下载、修改或删除 R2 文件。</p>
 <div class="panel warning">
-<strong>注意：</strong>恢复前请先备份 D1。R2 无法还原原数据库中的 IP、地理位置、标签、审核结果和图片尺寸等历史信息；恢复记录会标记为 metadata 不完整。
+<strong>注意：</strong>恢复前请先备份 D1。R2 无法还原原数据库中的原始文件名、IP、地理位置、标签、审核结果、图片尺寸和有效期等历史信息；恢复记录会标记为 metadata 不完整。原记录如果设置过有效期，恢复后无法自动还原到期时间，请先确认这批 R2 对象是否包含已过期文件。
 </div>
 <div class="toolbar">
 <label>Key 前缀（可留空）<input id="prefix" placeholder="例如：2026/"></label>
