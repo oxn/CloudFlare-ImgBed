@@ -24,7 +24,7 @@ function isRecoverableKey(key) {
     && key.length > 0
     && !key.startsWith('manage@')
     && !key.startsWith('chunk_')
-    && !key.includes('\\0');
+    && !key.includes('\0');
 }
 
 async function authorize(request, env) {
@@ -270,9 +270,9 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 <div id="status" class="status muted">等待扫描。</div>
 </div>
 <div class="panel">
-<table><thead><tr><th>恢复</th><th>R2 对象 Key</th><th>大小</th><th>上传时间</th><th>D1 状态</th></tr></thead>
+<table><thead><tr><th>R2 对象 Key</th><th>大小</th><th>上传时间</th><th>D1 状态</th></tr></thead>
 <tbody id="rows"><tr><td colspan="5" class="muted">尚无扫描结果</td></tr></tbody></table>
-<p class="small">列表仅展示缺失记录中的前 300 条；恢复操作会处理本次扫描发现的全部缺失记录。</p>
+<p class="small">列表仅展示缺失记录中的前 300 条；点击恢复会处理本次扫描发现的全部缺失记录。</p>
 </div>
 <script>
 const BASE = '/__r2-recovery';
@@ -287,7 +287,7 @@ function render(){
  el('present').textContent=state.present.toLocaleString();
  el('restore').disabled=state.busy||state.missing.length===0;
  const visible=state.missing.slice(0,300);
- el('rows').innerHTML=visible.length?visible.map((o,i)=>'<tr><td><input type="checkbox" class="pick" data-index="'+i+'" checked></td><td class="key">'+escapeHtml(o.key)+'</td><td>'+formatSize(o.size)+'</td><td>'+escapeHtml(o.uploaded||'未知')+'</td><td>缺失</td></tr>').join(''):'<tr><td colspan="5" class="muted">没有发现缺失记录</td></tr>';
+ el('rows').innerHTML=visible.length?visible.map(o=>'<tr><td class="key">'+escapeHtml(o.key)+'</td><td>'+formatSize(o.size)+'</td><td>'+escapeHtml(o.uploaded||'未知')+'</td><td>缺失</td></tr>').join(''):'<tr><td colspan="4" class="muted">没有发现缺失记录</td></tr>';
 }
 async function api(path,body){
  const response=await fetch(BASE+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});
@@ -317,11 +317,7 @@ el('scan').addEventListener('click',async()=>{
 });
 el('restore').addEventListener('click',async()=>{
  if(state.busy||!state.missing.length)return;
- const selected=[...el('rows').querySelectorAll('.pick:checked')].map(input=>state.missing[Number(input.dataset.index)]?.key).filter(Boolean);
- // 页面只展示前 300 条；若用户没有取消任何勾选，恢复全部扫描结果。
- const allVisible=el('rows').querySelectorAll('.pick');
- const allVisibleChecked=[...allVisible].every(input=>input.checked);
- const keys=allVisibleChecked?state.missing.map(item=>item.key):selected;
+ const keys=state.missing.map(item=>item.key);
  if(!keys.length){setStatus('没有选择需要恢复的记录。');return}
  if(!confirm('将为 '+keys.length+' 个 R2 对象补录 D1 文件记录。已有记录不会覆盖，是否继续？'))return;
  state.busy=true;render();el('scan').disabled=true;
