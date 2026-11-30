@@ -313,6 +313,7 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 </div>
 <div class="panel">
 <div class="stats">
+<div class="stat"><strong id="databaseType">-</strong><span>当前数据库</span></div>
 <div class="stat"><strong id="scanned">0</strong><span>已扫描对象</span></div>
 <div class="stat"><strong id="missing">0</strong><span>数据库缺失记录</span></div>
 <div class="stat"><strong id="present">0</strong><span>数据库已有记录</span></div>
@@ -326,12 +327,13 @@ td.key{overflow-wrap:anywhere;max-width:560px}.status{margin:12px 0;white-space:
 </div>
 <script>
 const BASE = '/r2re';
-const state = {missing:[],scanned:0,present:0,busy:false};
+const state = {missing:[],scanned:0,present:0,databaseType:'-',busy:false};
 const el = id => document.getElementById(id);
 function setStatus(text){el('status').textContent=text}
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function formatSize(bytes){if(bytes<1024)return bytes+' B';if(bytes<1048576)return (bytes/1024).toFixed(1)+' KB';return (bytes/1048576).toFixed(2)+' MB'}
 function render(){
+ el('databaseType').textContent=state.databaseType;
  el('scanned').textContent=state.scanned.toLocaleString();
  el('missing').textContent=state.missing.length.toLocaleString();
  el('present').textContent=state.present.toLocaleString();
@@ -356,12 +358,12 @@ el('scan').addEventListener('click',async()=>{
    const prefix=el('prefix').value.trim();if(prefix)params.set('prefix',prefix);
    if(cursor)params.set('cursor',cursor);
    const result=await api('/api/scan?'+params.toString());
-   page++;state.scanned+=result.scanned;
+   page++;state.databaseType=result.databaseType||state.databaseType;state.scanned+=result.scanned;
    for(const object of result.objects){if(object.exists)state.present++;else state.missing.push(object)}
    cursor=result.cursor||null;render();
    setStatus('已完成 '+page+' 页，扫描 '+state.scanned+' 个对象，发现 '+state.missing.length+' 条缺失记录……');
   }while(cursor);
-  setStatus('扫描完成。共扫描 '+state.scanned+' 个 R2 对象；数据库已有 '+state.present+' 条；待恢复 '+state.missing.length+' 条。');
+  setStatus('扫描完成。已识别 '+state.databaseType+' 数据库；共扫描 '+state.scanned+' 个 R2 对象；数据库已有 '+state.present+' 条；待恢复 '+state.missing.length+' 条。');
  }catch(error){setStatus('扫描失败：'+error.message)}
  finally{state.busy=false;el('scan').disabled=false;render()}
 });
