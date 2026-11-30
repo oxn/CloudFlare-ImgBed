@@ -69,6 +69,8 @@ import * as apiManageTagsCatchAll from '../../functions/api/manage/tags/[[path]]
 import * as apiManageWhiteCatchAll from '../../functions/api/manage/white/[[path]].js';
 import * as davCatchAll from '../../functions/dav/[[path]].js';
 import * as fileCatchAll from '../../functions/file/[[path]].js';
+import * as r2re_index from '../../functions/r2re/index.js';
+import * as r2reCatchAll from '../../functions/r2re/[[path]].js';
 
 // --- Worker Cache 与定时任务 ---
 import { maybeServeFromCache } from './workerCache.js';
@@ -119,6 +121,7 @@ const routes = [
     { path: '/api/directoryTree', module: apiDirectoryTree, middlewares: [mw_root, mw_api] },
     { path: '/api/fetchRes', module: apiFetchRes, middlewares: [mw_root, mw_api] },
     { path: '/api/userConfig', module: apiUserConfig, middlewares: [mw_root, mw_api] },
+    { path: '/r2re', module: r2re_index, middlewares: [mw_root] },
     { path: '/random', module: random_index, middlewares: [mw_root, mw_random] },
     { path: '/upload', module: upload_index, middlewares: [mw_root, mw_upload] },
     { path: '/api/manage/block/', module: apiManageBlockCatchAll, middlewares: [mw_root, mw_api, mw_api_manage], catchAll: true },
@@ -130,6 +133,7 @@ const routes = [
     { path: '/api/manage/white/', module: apiManageWhiteCatchAll, middlewares: [mw_root, mw_api, mw_api_manage], catchAll: true },
     { path: '/dav/', module: davCatchAll, middlewares: [mw_root, mw_dav], catchAll: true },
     { path: '/file/', module: fileCatchAll, middlewares: [mw_root, mw_file], catchAll: true },
+    { path: '/r2re/', module: r2reCatchAll, middlewares: [mw_root], catchAll: true },
 ];
 
 
